@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jogo de Fuga</title>
+<style>
+  body { margin:0; overflow:hidden; font-family:Arial, sans-serif; background-color:#111; color:white; }
+  #menu, #gameOver {
+    position:absolute; top:0; left:0; width:100%; height:100%;
+    background-color: rgba(0,0,0,0.95);
+    display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; z-index:10;
+  }
+  button { margin-top:20px; padding:15px 30px; font-size:20px; cursor:pointer; border:none; background-color:lime; color:black; border-radius:10px; transition:0.2s; }
+  button:hover { transform:scale(1.1); }
+  #score, #lives { position:absolute; font-size:24px; z-index:5; }
+  #score { top:10px; left:10px; }
+  #lives { top:10px; right:10px; }
+  canvas { display:block; }
+  #shootBtn {
+    position:absolute; bottom:20px; right:20px; width:80px; height:80px; border-radius:50%; background:red; opacity:0.6; z-index:5; touch-action:none;
+  }
+</style>
+</head>
+<body>
+
+
+
+<!-- Menu -->
+<div id="menu">
+  <h1>Jogo de Fuga</h1>
+  <p>
+    Controla o <b>cubo verde</b> com as setas do teclado.<br>
+    e para disparar pressione a tecla <b>"espaço"</b>.<br>
+    Apanha os <b>cubos azuis</b> para crescer.<br>
+    Evita os <b>cubos vermelhos</b>! Se algum te tocar perdes a vida.<br><br>
+    <b>BOM JOGO!</b>
+  </p>
+  <button id="startBtn">Começar</button>
+</div>
+
+
+
+<!-- Game Over -->
+<div id="gameOver" style="display:none;">
+  <h1>Fim de Jogo!</h1>
+  <p id="finalScore">Pontuação: 0</p>
+  <button id="restartBtn">Jogar de Novo</button>
+</div>
+
+
+
+
+<div id="score" style="display:none;">Pontuação: 0</div>
+<div id="lives" style="position:absolute; top:10px; right:10px; z-index:5;"></div>
+<canvas id="gameCanvas"></canvas>
+<div id="shootBtn" style="display:none;"></div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+function resizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+let gameRunning = false;
+let score = 0;
+let lives = 3;
+
+const heartImg = new Image();
+heartImg.src = "https://img.icons8.com/fluency/48/pixel-heart.png";
+heartImg.onload = () => {
+  console.log('Coração carregado');
+};
+
+
+
+// cubo verde
+  const green = { width:50, height:50, maxSize:70, x:0, y:0, speed:6, color:'lime' };
+  green.x = canvas.width/2 - green.width/2;
+  green.y = canvas.height - green.height - 20;
+  // tiros
+  let bullets = [];
+  // movimento teclado
+  const keys = {};
+  document.addEventListener('keydown', e => keys[e.key] = true);
+  document.addEventListener('keyup', e => keys[e.key] = false);
+  // atirar teclado
+  document.addEventListener('keydown', e => {
+    if(!gameRunning) return;
+    if(e.key === ' ') shootBullet();
+  });
+  // movimento touch
+  canvas.addEventListener('touchstart', e=>{
+    e.preventDefault();
+    const t = e.touches[0];
+    green.x = t.clientX - green.width/2;
+    green.y = t.clientY - green.height/2;
+  });
+  canvas.addEventListener('touchmove', e=>{
+    e.preventDefault();
+    const t = e.touches[0];
+    green.x = t.clientX - green.width/2;
+    green.y = t.clientY - green.height/2;
+  });
+  // atirar touch
+  const shootBtn = document.getElementById('shootBtn');
+  shootBtn.addEventListener('touchstart', e=>{ e.preventDefault(); shootBullet(); });
+  // disparo
+  function shootBullet() {
+    bullets.push({x:green.x+green.width/2-5, y:green.y, width:10, height:20, color:'yellow'});
+  }
+
+// cubos vermelhos
+  let red = [];
+  const redSpeed = 3;
+  const redspawnRate = 1000;
+  let redInterval;
+  // spawn 
+  function spawnred() {
+    const size = Math.random()*40+30;
+    red.push({x:Math.random()*(canvas.width-size), y:-size, width:size, height:size, color:'red'});
+  }
+  // explosões
+  let explosions = [];
+  function createExplosion(x,y,color){
+    for(let i=0;i<20;i++){
+     explosions.push({
+        x: x,
+        y: y,
+        vx: (Math.random()-0.5)*2,
+        vy: (Math.random()-0.5)*2,
+        r: Math.random()*4+2,
+        color: color,
+        life: 120,
+        maxLife: 120
+      });
+    }
+  }
+
+// cubos azuis
+  let blue = [];
+  const blueSpeed = 2;
+  const blueSpawnRate = 4000;
+  let blueInterval;
+  // spawn
+  function spawnblue() {
+    const size = 20;
+    blue.push({
+     x: Math.random() * (canvas.width - size),
+     y: -size,
+     width: size,
+     height: size,
+     color: 'cyan'
+   });
+  }
+
+// bolinhas do fundo
+  let balls = [];
+  for(let i=0;i<100;i++){
+    balls.push({x:Math.random()*canvas.width, y:Math.random()*canvas.height, r:Math.random()*3+1, speed:Math.random()*0.5+0.2});
+  }
+
+// vidas
+  function drawLives() {
+    const heartSize = 30; // tamanho do coração
+    const spacing = 5;    // espaço entre os corações
+  for(let i = 0; i < lives; i++){
+    const x = canvas.width - (heartSize + spacing) * (i+1) - 10;
+    const y = 10;
+    if (heartImg.complete) {
+      ctx.drawImage(heartImg, x, y, heartSize, heartSize);
+    }
+  }
+}
+
+
+
+// atualização dos gráficos
+function update(){
+  if(!gameRunning) return;
+
+  // fundo
+  balls.forEach(b=>{
+     b.y += b.speed;
+      if(b.y > canvas.height) b.y = 0;
+    });
+
+  // cubo verde
+    if(keys['ArrowLeft'] && green.x>0) green.x-=green.speed;
+    if(keys['ArrowRight'] && green.x+green.width<canvas.width) green.x+=green.speed;
+    if(keys['ArrowUp'] && green.y>0) green.y-=green.speed;
+    if(keys['ArrowDown'] && green.y+green.height<canvas.height) green.y+=green.speed;
+
+  // tiros
+    bullets.forEach((b,i)=>{ b.y-=10; if(b.y+b.height<0) bullets.splice(i,1); });
+
+  // cubos vermelhos
+    red.forEach((e,i)=>{
+      e.y += redSpeed;
+      // colisão com os tiros
+      bullets.forEach((b,j)=>{
+       if(b.x < e.x + e.width && b.x + b.width > e.x &&
+          b.y < e.y + e.height && b.y + b.height > e.y){
+         bullets.splice(j,1);
+         red.splice(i,1);
+         score += 10;
+         document.getElementById('score').innerText = 'Pontuação: '+score;
+         createExplosion(e.x+e.width/2, e.y+e.height/2, 'red');
+        }
+      });
+      explosions.forEach((ex, i) => {
+        ex.x += ex.vx;
+        ex.y += ex.vy;
+        ex.life--;
+        ex.r *= 0.995; // encolhe devagar
+        if (ex.life <= 0) {explosions.splice(i, 1);}
+      });
+      // colisão com o cubo vermelho
+      if(e.x < green.x + green.width && e.x + e.width > green.x &&
+         e.y < green.y + green.height && e.y + e.height > green.y){
+       lives--;
+       red.splice(i,1);
+       if(lives<=0) endGame();
+      }
+      // sai da tela
+        if(e.y>canvas.height) red.splice(i,1);
+    });
+
+  // cubos azuis
+     blue.forEach((b, i) => {
+      b.y += blueSpeed;
+      // colisão com o cubo verde
+      if (
+        b.x < green.x + green.width &&
+        b.x + b.width > green.x &&
+        b.y < green.y + green.height &&
+        b.y + b.height > green.y
+      ) {
+        // Aumento do cubo verde (com limite)
+        if (green.width < green.maxSize) {
+          green.width += 5;
+          green.height += 5;
+        }
+        blue.splice(i, 1);
+      }
+      // Sai da tela
+      if (b.y > canvas.height) {
+       blue.splice(i, 1);
+      }
+    });
+} 
+
+
+
+// desenhar
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // fundo
+  ctx.fillStyle='white';
+    balls.forEach(b=>{
+      ctx.beginPath();
+      ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+      ctx.fill();
+    });
+
+  // vidas
+    drawLives();
+
+  // cubo verde
+    ctx.fillStyle = green.color;
+    ctx.fillRect(green.x, green.y, green.width, green.height);
+
+   // tiros
+    bullets.forEach(b=>{
+     ctx.fillStyle = b.color;
+     ctx.fillRect(b.x,b.y,b.width,b.height);
+    });
+  // explosões
+    explosions.forEach(ex=>{
+      const alpha = Math.sqrt(ex.life / ex.maxLife); 
+      ctx.fillStyle = `rgba(255,0,0,${alpha})`; // vermelho com fade
+      ctx.beginPath();
+      ctx.arc(ex.x, ex.y, ex.r, 0, Math.PI * 2);
+      ctx.fill();
+      ex.x+=ex.vx; ex.y+=ex.vy; ex.life--; ex.r*=0.995;
+    });
+
+   // cubos vermelhos
+    red.forEach(e=>{
+     ctx.fillStyle = e.color;
+     ctx.fillRect(e.x,e.y,e.width,e.height);
+    });
+
+  // cubos azuis
+    blue.forEach(b => {
+      ctx.fillStyle = b.color;
+      ctx.fillRect(b.x, b.y, b.width, b.height);
+    });
+}
+
+
+
+// loop
+function gameLoop(){
+  update();
+  draw();
+  if(gameRunning) requestAnimationFrame(gameLoop);
+}
+
+
+
+// começar
+document.getElementById('startBtn').addEventListener('click',()=>{
+  document.getElementById('menu').style.display='none';
+  document.getElementById('score').style.display='block';
+  document.getElementById('lives').style.display='block';
+  shootBtn.style.display='block'; // touch
+  gameRunning=true;
+  score=0; lives=3;
+  bullets=[]; red=[]; blue=[]; explosions=[];
+  green.width=50; green.height=50;
+  green.x=canvas.width/2 - green.width/2;
+  green.y=canvas.height - green.height - 20;
+  redInterval = setInterval(spawnred, redspawnRate);
+  blueInterval = setInterval(spawnblue, blueSpawnRate);
+  gameLoop();
+});
+
+
+
+// fim de jogo
+function endGame(){
+  gameRunning=false;
+  clearInterval(redInterval);
+  clearInterval(blueInterval);
+  shootBtn.style.display='none'; //touch
+  document.getElementById('gameOver').style.display='flex';
+  document.getElementById('finalScore').innerText='Pontuação: '+score;
+}
+
+
+
+// reiniciar
+document.getElementById('restartBtn').addEventListener('click',()=>{
+  document.getElementById('gameOver').style.display='none';
+  document.getElementById('score').style.display='block';
+  shootBtn.style.display='block'; //touch
+  gameRunning=true;
+  score=0; lives=3;
+  bullets=[]; red=[]; blue=[];explosions=[];
+  green.width=50; green.height=50;
+  green.x=canvas.width/2 - green.width/2;
+  green.y=canvas.height - green.height - 20;
+  redInterval = setInterval(spawnred, redspawnRate);
+  blueInterval = setInterval(spawnblue, blueSpawnRate);
+  gameLoop();
+});
+
+</script>
+
+
+
+</body>
+</html>
